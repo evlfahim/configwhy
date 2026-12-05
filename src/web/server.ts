@@ -88,6 +88,7 @@ export function createWebServer(opts: WebServerOptions) {
       }
 
       if (req.method === 'GET' && path === '/api/drift') {
+        await loadRegistry(root);
         const store = new JsonStore(join(root, STORE_REL));
         const items = await driftReport(store);
         return sendJson(res, 200, { items });

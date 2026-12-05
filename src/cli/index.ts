@@ -127,6 +127,8 @@ async function cmdHistory(root: string, key: string): Promise<number> {
 
 async function cmdDrift(root: string): Promise<number> {
   const store = new JsonStore(storePath(root));
+  const scanned = await scanDirectory({ root });
+  await syncRegistry(store, scanned);
   const items = await driftReport(store);
   if (!items.length) { console.log('No drift.'); return 0; }
   for (const it of items) {
