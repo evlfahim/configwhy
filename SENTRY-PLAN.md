@@ -36,4 +36,4 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 - [x] 7. Add rollback: record previous values in history and restore on one click
 - [x] 8. Add drift detection: diff current values vs recorded and flag unexplained changes
 - [x] 9. Add export command (Markdown/JSON) and wire it into CI-friendly check mode
-- [ ] 10. Write README with how to run locally, how to run checks, and how to turn it into a VS Code plugin
+- [x] 10. Write README with how to run locally, how to run checks, and how to turn it into a VS Code plugin
