@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift, AmbiguousMatchError } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 import { startWebServer } from '../web/server.js';
 
@@ -78,7 +78,20 @@ async function cmdCheck(root: string, opts: { ci?: boolean; format?: string } = 
 
 async function cmdRollback(root: string, key: string, write: boolean, reason?: string | null): Promise<number> {
   const store = new JsonStore(storePath(root));
-  const result = await rollbackEntry(store, key, { reason: reason ?? null });
+  const scanned = await scanDirectory({ root });
+  await syncRegistry(store, scanned);
+  let result;
+  try {
+    result = await rollbackEntry(store, key, { reason: reason ?? null });
+  } catch (err) {
+    if (err instanceof AmbiguousMatchError) {
+      console.error(`rollback: ambiguous key "${key}" — ${err.matches.length} matches:`);
+      for (const m of err.matches) console.error(`  ${m.id}  (${m.source.file}:${m.source.line ?? '?'})`);
+      console.error('  use the full id (e.g. ".nvmrc::node") to disambiguate');
+      return 2;
+    }
+    throw err;
+  }
   if (!result) {
     console.error(`rollback: no entry or no history for "${key}"`);
     return 1;
@@ -90,7 +103,19 @@ async function cmdRollback(root: string, key: string, write: boolean, reason?: s
 
 async function cmdHistory(root: string, key: string): Promise<number> {
   const store = new JsonStore(storePath(root));
-  const res = await historyFor(store, key);
+  const scanned = await scanDirectory({ root });
+  await syncRegistry(store, scanned);
+  let res;
+  try {
+    res = await historyFor(store, key);
+  } catch (err) {
+    if (err instanceof AmbiguousMatchError) {
+      console.error(`history: ambiguous key "${key}" — ${err.matches.length} matches:`);
+      for (const m of err.matches) console.error(`  ${m.id}  (${m.source.file}:${m.source.line ?? '?'})`);
+      return 2;
+    }
+    throw err;
+  }
   if (!res) { console.error(`history: no entry for "${key}"`); return 1; }
   console.log(`${res.entry.key} (${res.entry.source.file}) — current: ${res.entry.value}`);
   if (!res.history.length) { console.log('  (no history)'); return 0; }
@@ -115,7 +140,19 @@ async function cmdDrift(root: string): Promise<number> {
 
 async function cmdExplain(root: string, key: string, reason: string): Promise<number> {
   const store = new JsonStore(storePath(root));
-  const e = await explainDrift(store, key, reason);
+  const scanned = await scanDirectory({ root });
+  await syncRegistry(store, scanned);
+  let e;
+  try {
+    e = await explainDrift(store, key, reason);
+  } catch (err) {
+    if (err instanceof AmbiguousMatchError) {
+      console.error(`explain: ambiguous key "${key}" — ${err.matches.length} matches:`);
+      for (const m of err.matches) console.error(`  ${m.id}  (${m.source.file}:${m.source.line ?? '?'})`);
+      return 2;
+    }
+    throw err;
+  }
   if (!e) { console.error(`explain: no entry or no history for "${key}"`); return 1; }
   console.log(`explained drift for ${e.key}: ${reason}`);
   return 0;

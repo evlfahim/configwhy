@@ -37,6 +37,19 @@ export async function syncRegistry(store: JsonStore, scanned: ConfigEntry[], opt
   return reg;
 }
 
+export class AmbiguousMatchError extends Error {
+  matches: ConfigEntry[];
+  constructor(matches: ConfigEntry[]) {
+    super(`ambiguous key "${matches[0]?.key}": ${matches.length} matches`);
+    this.name = 'AmbiguousMatchError';
+    this.matches = matches;
+  }
+}
+
+export function findMatches(reg: Registry, key: string): ConfigEntry[] {
+  return reg.entries.filter(e => e.id === key || e.key === key);
+}
+
 export interface RollbackResult {
   entry: ConfigEntry;
   restoredFrom: string;
@@ -52,9 +65,11 @@ export interface RollbackOptions extends SyncOptions {
 export async function rollbackEntry(store: JsonStore, key: string, opts: RollbackOptions = {}): Promise<RollbackResult | null> {
   const now = opts.now ?? new Date().toISOString();
   const reg = await store.load();
-  const idx = reg.entries.findIndex(e => e.key === key || e.id === key);
-  if (idx < 0) return null;
-  const e = reg.entries[idx];
+  const matches = findMatches(reg, key);
+  if (matches.length === 0) return null;
+  if (matches.length > 1) throw new AmbiguousMatchError(matches);
+  const idx = reg.entries.indexOf(matches[0]);
+  const e = matches[0];
   if (!e.history.length) return null;
   const prev = e.history[e.history.length - 1];
   const previousCurrentValue = e.value;
@@ -114,9 +129,10 @@ export async function rewriteSourceValue(root: string, entry: ConfigEntry, newVa
 // Return the full history for an entry (newest last), or null if not found.
 export async function historyFor(store: JsonStore, key: string): Promise<{ entry: ConfigEntry; history: import('./schema.js').HistoryRecord[] } | null> {
   const reg = await store.load();
-  const e = reg.entries.find(x => x.key === key || x.id === key);
-  if (!e) return null;
-  return { entry: e, history: [...e.history] };
+  const matches = findMatches(reg, key);
+  if (matches.length === 0) return null;
+  if (matches.length > 1) throw new AmbiguousMatchError(matches);
+  return { entry: matches[0], history: [...matches[0].history] };
 }
 
 // Drift report: entries whose value changed since last sync (status drifted)
@@ -142,9 +158,11 @@ export async function driftReport(store: JsonStore): Promise<DriftItem[]> {
 export async function explainDrift(store: JsonStore, key: string, reason: string, opts: SyncOptions = {}): Promise<ConfigEntry | null> {
   const now = opts.now ?? new Date().toISOString();
   const reg = await store.load();
-  const idx = reg.entries.findIndex(e => e.key === key || e.id === key);
-  if (idx < 0) return null;
-  const e = reg.entries[idx];
+  const matches = findMatches(reg, key);
+  if (matches.length === 0) return null;
+  if (matches.length > 1) throw new AmbiguousMatchError(matches);
+  const idx = reg.entries.indexOf(matches[0]);
+  const e = matches[0];
   if (!e.history.length) return null;
   const history = [...e.history];
   history[history.length - 1] = { ...history[history.length - 1], reason };

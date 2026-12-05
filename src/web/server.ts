@@ -2,7 +2,7 @@ import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift, AmbiguousMatchError } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 
 export interface WebServerOptions {
@@ -56,20 +56,34 @@ export function createWebServer(opts: WebServerOptions) {
       if (req.method === 'GET' && path === '/api/history') {
         const key = url.searchParams.get('key');
         if (!key) return sendJson(res, 400, { error: 'key required' });
+        await loadRegistry(root);
         const store = new JsonStore(join(root, STORE_REL));
-        const res2 = await historyFor(store, key);
-        if (!res2) return sendJson(res, 404, { error: 'not found' });
-        return sendJson(res, 200, res2);
+        try {
+          const res2 = await historyFor(store, key);
+          if (!res2) return sendJson(res, 404, { error: 'not found' });
+          return sendJson(res, 200, res2);
+        } catch (err) {
+          if (err instanceof AmbiguousMatchError) return sendJson(res, 409, { error: 'ambiguous key', matches: err.matches.map(m => ({ id: m.id, file: m.source.file, line: m.source.line })) });
+          throw err;
+        }
       }
 
       if (req.method === 'POST' && path === '/api/rollback') {
         const key = url.searchParams.get('key');
         if (!key) return sendJson(res, 400, { error: 'key required' });
         const reason = url.searchParams.get('reason');
+        await loadRegistry(root);
         const store = new JsonStore(join(root, STORE_REL));
-        const result = await rollbackEntry(store, key, { reason: reason ?? null });
+        let result;
+        try {
+          result = await rollbackEntry(store, key, { reason: reason ?? null });
+        } catch (err) {
+          if (err instanceof AmbiguousMatchError) return sendJson(res, 409, { error: 'ambiguous key', matches: err.matches.map(m => ({ id: m.id, file: m.source.file, line: m.source.line })) });
+          throw err;
+        }
         if (!result) return sendJson(res, 404, { error: 'no entry or no history' });
         try { await rewriteSourceValue(root, result.entry, result.entry.value); } catch { /* keep registry result */ }
+        await loadRegistry(root);
         return sendJson(res, 200, result);
       }
 
@@ -83,8 +97,15 @@ export function createWebServer(opts: WebServerOptions) {
         const key = url.searchParams.get('key');
         const reason = url.searchParams.get('reason');
         if (!key || !reason) return sendJson(res, 400, { error: 'key and reason required' });
+        await loadRegistry(root);
         const store = new JsonStore(join(root, STORE_REL));
-        const e = await explainDrift(store, key, reason);
+        let e;
+        try {
+          e = await explainDrift(store, key, reason);
+        } catch (err) {
+          if (err instanceof AmbiguousMatchError) return sendJson(res, 409, { error: 'ambiguous key', matches: err.matches.map(m => ({ id: m.id, file: m.source.file, line: m.source.line })) });
+          throw err;
+        }
         if (!e) return sendJson(res, 404, { error: 'no entry or no history' });
         return sendJson(res, 200, e);
       }
@@ -230,7 +251,7 @@ function render() {
     const links = (e.links||[]).map(l => '<a href="'+esc(l.url)+'" target="_blank">'+esc(l.label)+'</a>').join(' ');
     const canRollback = e.history && e.history.length > 0;
     const hist = (e.history||[]).map(h => '<div class="hist-item"><code>'+esc(h.value)+'</code> <span class="muted">'+esc(h.recordedAt)+'</span>'+(h.reason?' <span class="muted">['+esc(h.reason)+']</span>':'')+'</div>').join('');
-    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.key)+'" '+(canRollback?'':'disabled')+'>Rollback</button> <button class="rollback" data-hist="'+esc(e.key)+'">History</button>'+(e.status==='drifted'?' <button class="rollback" data-explain="'+esc(e.key)+'">Explain</button>':'')+'</td></tr><tr class="hist-row" data-hist-row="'+esc(e.key)+'" style="display:none"><td colspan="7"><div class="hist-list">'+(hist||'<span class="muted">No history</span>')+'</div></td></tr>';
+    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.id)+'" '+(canRollback?'':'disabled')+'>Rollback</button> <button class="rollback" data-hist="'+esc(e.id)+'">History</button>'+(e.status==='drifted'?' <button class="rollback" data-explain="'+esc(e.id)+'">Explain</button>':'')+'</td></tr><tr class="hist-row" data-hist-row="'+esc(e.id)+'" style="display:none"><td colspan="7"><div class="hist-list">'+(hist||'<span class="muted">No history</span>')+'</div></td></tr>';
   }).join('');
   document.getElementById('empty').style.display = list.length ? 'none' : 'block';
   rows.querySelectorAll('button.rollback[data-key]').forEach(b => b.addEventListener('click', () => doRollback(b.dataset.key, b)));
@@ -260,7 +281,7 @@ async function doExplain(key, btn) {
   btn.disabled = true;
   try {
     const r = await fetch('/api/explain?key=' + encodeURIComponent(key) + '&reason=' + encodeURIComponent(reason), { method: 'POST' });
-    if (!r.ok) { const j = await r.json().catch(()=>({})); alert('Explain failed: ' + (j.error || r.status)); }
+    if (!r.ok) { const j = await r.json().catch(()=>({})); alert('Explain failed: ' + (j.error || r.status) + (j.matches ? '\n' + j.matches.map(m=>'  '+m.id).join('\n') : '')); }
     await load();
   } catch (e) { alert('Explain failed: ' + e); btn.disabled = false; }
 }
@@ -268,7 +289,7 @@ async function doRollback(key, btn) {
   btn.disabled = true; btn.textContent = '…';
   try {
     const r = await fetch('/api/rollback?key=' + encodeURIComponent(key), { method: 'POST' });
-    if (!r.ok) { const j = await r.json().catch(()=>({})); alert('Rollback failed: ' + (j.error || r.status)); }
+    if (!r.ok) { const j = await r.json().catch(()=>({})); alert('Rollback failed: ' + (j.error || r.status) + (j.matches ? '\n' + j.matches.map(m=>'  '+m.id).join('\n') : '')); }
     await load();
   } catch (e) { alert('Rollback failed: ' + e); btn.disabled = false; btn.textContent = 'Rollback'; }
 }
