@@ -2,7 +2,7 @@ import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 
 export interface WebServerOptions {
@@ -53,11 +53,21 @@ export function createWebServer(opts: WebServerOptions) {
         return sendText(res, 200, renderMarkdown(reg.entries), 'text/markdown; charset=utf-8');
       }
 
-      if (req.method === 'POST' && path === '/api/rollback') {
+      if (req.method === 'GET' && path === '/api/history') {
         const key = url.searchParams.get('key');
         if (!key) return sendJson(res, 400, { error: 'key required' });
         const store = new JsonStore(join(root, STORE_REL));
-        const result = await rollbackEntry(store, key);
+        const res2 = await historyFor(store, key);
+        if (!res2) return sendJson(res, 404, { error: 'not found' });
+        return sendJson(res, 200, res2);
+      }
+
+      if (req.method === 'POST' && path === '/api/rollback') {
+        const key = url.searchParams.get('key');
+        if (!key) return sendJson(res, 400, { error: 'key required' });
+        const reason = url.searchParams.get('reason');
+        const store = new JsonStore(join(root, STORE_REL));
+        const result = await rollbackEntry(store, key, { reason: reason ?? null });
         if (!result) return sendJson(res, 404, { error: 'no entry or no history' });
         try { await rewriteSourceValue(root, result.entry, result.entry.value); } catch { /* keep registry result */ }
         return sendJson(res, 200, result);
@@ -128,6 +138,8 @@ const HTML = `<!doctype html>
   .chip { background: #171a21; border: 1px solid #23262f; border-radius: 8px; padding: 8px 12px; font-size: 12px; }
   .chip b { display: block; font-size: 18px; margin-bottom: 2px; }
   .empty { text-align: center; color: #8b90a0; padding: 60px 0; }
+  .hist-row td { background: #14171e; padding: 8px 10px; }
+  .hist-item { padding: 3px 0; font-size: 12px; }
   a { color: #7aa2ff; }
 </style>
 </head>
@@ -201,10 +213,29 @@ function render() {
     const src = e.source.file + (e.source.line != null ? ':'+e.source.line : '');
     const links = (e.links||[]).map(l => '<a href="'+esc(l.url)+'" target="_blank">'+esc(l.label)+'</a>').join(' ');
     const canRollback = e.history && e.history.length > 0;
-    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.key)+'" '+(canRollback?'':'disabled')+'>Rollback</button></td></tr>';
+    const hist = (e.history||[]).map(h => '<div class="hist-item"><code>'+esc(h.value)+'</code> <span class="muted">'+esc(h.recordedAt)+'</span>'+(h.reason?' <span class="muted">['+esc(h.reason)+']</span>':'')+'</div>').join('');
+    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.key)+'" '+(canRollback?'':'disabled')+'>Rollback</button> <button class="rollback" data-hist="'+esc(e.key)+'">History</button></td></tr><tr class="hist-row" data-hist-row="'+esc(e.key)+'" style="display:none"><td colspan="7"><div class="hist-list">'+(hist||'<span class="muted">No history</span>')+'</div></td></tr>';
   }).join('');
   document.getElementById('empty').style.display = list.length ? 'none' : 'block';
-  rows.querySelectorAll('button.rollback').forEach(b => b.addEventListener('click', () => doRollback(b.dataset.key, b)));
+  rows.querySelectorAll('button.rollback[data-key]').forEach(b => b.addEventListener('click', () => doRollback(b.dataset.key, b)));
+  rows.querySelectorAll('button.rollback[data-hist]').forEach(b => b.addEventListener('click', () => toggleHistory(b.dataset.hist, b)));
+}
+async function toggleHistory(key, btn) {
+  const row = document.querySelector('tr[data-hist-row="'+CSS.escape(key)+'"]');
+  if (!row) return;
+  const open = row.style.display !== 'none';
+  row.style.display = open ? 'none' : 'table-row';
+  btn.textContent = open ? 'History' : 'Hide';
+  if (!open) {
+    try {
+      const r = await fetch('/api/history?key=' + encodeURIComponent(key));
+      if (r.ok) {
+        const j = await r.json();
+        const list = row.querySelector('.hist-list');
+        list.innerHTML = (j.history||[]).map(h => '<div class="hist-item"><code>'+esc(h.value)+'</code> <span class="muted">'+esc(h.recordedAt)+'</span>'+(h.reason?' <span class="muted">['+esc(h.reason)+']</span>':'')+'</div>').join('') || '<span class="muted">No history</span>';
+      }
+    } catch {}
+  }
 }
 async function doRollback(key, btn) {
   btn.disabled = true; btn.textContent = '…';

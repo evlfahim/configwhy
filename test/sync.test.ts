@@ -52,3 +52,19 @@ describe('rollbackEntry', () => {
     expect(await rollbackEntry(store, 'FOO')).toBeNull();
   });
 });
+
+describe('historyFor and rollback reason', () => {
+  it('returns history and supports reason on rollback', async () => {
+    const { historyFor } = await import('../src/core/sync.js');
+    await writeFile(join(dir, '.env'), 'FOO=baz\n');
+    const store = new JsonStore(join(dir, '.configwhy/registry.json'));
+    let reg = await syncRegistry(store, await scanDirectory({ root: dir, now: '2026-01-01T00:00:00Z' }));
+    reg.entries[0].history = [{ value: 'bar', recordedAt: '2026-01-01T00:00:00Z', reason: null }];
+    await store.save(reg);
+    const res = await rollbackEntry(store, 'FOO', { now: '2026-01-03T00:00:00Z', reason: 'revert bad deploy' });
+    expect(res!.entry.history[res!.entry.history.length - 1].reason).toBe('revert bad deploy');
+    const h = await historyFor(store, 'FOO');
+    expect(h).not.toBeNull();
+    expect(h!.history.length).toBeGreaterThan(0);
+  });
+});

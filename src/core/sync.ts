@@ -45,7 +45,11 @@ export interface RollbackResult {
 }
 
 // Restore the previous recorded value for an entry. Returns null if no history.
-export async function rollbackEntry(store: JsonStore, key: string, opts: SyncOptions = {}): Promise<RollbackResult | null> {
+export interface RollbackOptions extends SyncOptions {
+  reason?: string | null;
+}
+
+export async function rollbackEntry(store: JsonStore, key: string, opts: RollbackOptions = {}): Promise<RollbackResult | null> {
   const now = opts.now ?? new Date().toISOString();
   const reg = await store.load();
   const idx = reg.entries.findIndex(e => e.key === key || e.id === key);
@@ -55,7 +59,7 @@ export async function rollbackEntry(store: JsonStore, key: string, opts: SyncOpt
   const prev = e.history[e.history.length - 1];
   const previousCurrentValue = e.value;
   const history = e.history.slice(0, -1);
-  history.push({ value: e.value, recordedAt: now, reason: 'rollback' });
+  history.push({ value: e.value, recordedAt: now, reason: opts.reason ?? 'rollback' });
   const updated: ConfigEntry = {
     ...e,
     value: prev.value,
@@ -105,4 +109,12 @@ export async function rewriteSourceValue(root: string, entry: ConfigEntry, newVa
   });
   if (idx >= 0) lines[idx] = `${entry.key}=${newValue}`;
   await writeFile(path, lines.join('\n'), 'utf8');
+}
+
+// Return the full history for an entry (newest last), or null if not found.
+export async function historyFor(store: JsonStore, key: string): Promise<{ entry: ConfigEntry; history: import('./schema.js').HistoryRecord[] } | null> {
+  const reg = await store.load();
+  const e = reg.entries.find(x => x.key === key || x.id === key);
+  if (!e) return null;
+  return { entry: e, history: [...e.history] };
 }

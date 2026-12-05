@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 import { startWebServer } from '../web/server.js';
 
@@ -29,7 +29,8 @@ function printHelp(): void {
 Usage:
   configwhy scan [--root <dir>]     Scan .env/mise/tool configs into the registry
   configwhy check [--root <dir>]    Validate why/owner/drift; exit 1 if issues
-  configwhy rollback <key> [--root <dir>] [--write]  Restore previous value
+  configwhy rollback <key> [--root <dir>] [--write] [--reason <text>]  Restore previous value
+  configwhy history <key> [--root <dir>]  Show value history for an entry
   configwhy export [--format md|json] [--root <dir>]  Print the why-sheet
   configwhy web [--root <dir>] [--port <n>]  Start the local web UI
   configwhy help
@@ -58,15 +59,27 @@ async function cmdCheck(root: string): Promise<number> {
   return issues.length ? 1 : 0;
 }
 
-async function cmdRollback(root: string, key: string, write: boolean): Promise<number> {
+async function cmdRollback(root: string, key: string, write: boolean, reason?: string | null): Promise<number> {
   const store = new JsonStore(storePath(root));
-  const result = await rollbackEntry(store, key);
+  const result = await rollbackEntry(store, key, { reason: reason ?? null });
   if (!result) {
     console.error(`rollback: no entry or no history for "${key}"`);
     return 1;
   }
   if (write) await rewriteSourceValue(root, result.entry, result.entry.value);
   console.log(`rolled back ${result.entry.key}: ${result.previousCurrentValue} -> ${result.entry.value}`);
+  return 0;
+}
+
+async function cmdHistory(root: string, key: string): Promise<number> {
+  const store = new JsonStore(storePath(root));
+  const res = await historyFor(store, key);
+  if (!res) { console.error(`history: no entry for "${key}"`); return 1; }
+  console.log(`${res.entry.key} (${res.entry.source.file}) — current: ${res.entry.value}`);
+  if (!res.history.length) { console.log('  (no history)'); return 0; }
+  for (const h of res.history) {
+    console.log(`  ${h.recordedAt}  ${h.value}${h.reason ? `  [${h.reason}]` : ''}`);
+  }
   return 0;
 }
 
@@ -87,7 +100,15 @@ async function main(): Promise<void> {
     case 'rollback': {
       const key = args[0];
       if (!key) { console.error('rollback: key required'); process.exitCode = 1; break; }
-      process.exitCode = await cmdRollback(rootDir, key, flags.has('write'));
+      const rIdx = process.argv.indexOf('--reason');
+      const reason = rIdx >= 0 ? process.argv[rIdx + 1] : null;
+      process.exitCode = await cmdRollback(rootDir, key, flags.has('write'), reason);
+      break;
+    }
+    case 'history': {
+      const key = args[0];
+      if (!key) { console.error('history: key required'); process.exitCode = 1; break; }
+      process.exitCode = await cmdHistory(rootDir, key);
       break;
     }
     case 'export': {
