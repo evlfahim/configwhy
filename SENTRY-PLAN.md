@@ -32,7 +32,7 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 - [x] 3. Implement the scanner: parse .env files, mise.toml, and tool config files into registry entries
 - [x] 4. Implement the why-sheet generator: render entries as Markdown/JSON with owner/link/why
 - [x] 5. Build the CLI: configwhy scan, configwhy check (drift/missing why), configwhy rollback <key>
-- [ ] 6. Build the local web UI: dashboard listing entries with search, filters, and rollback button
+- [x] 6. Build the local web UI: dashboard listing entries with search, filters, and rollback button
 - [ ] 7. Add rollback: record previous values in history and restore on one click
 - [ ] 8. Add drift detection: diff current values vs recorded and flag unexplained changes
 - [ ] 9. Add export command (Markdown/JSON) and wire it into CI-friendly check mode
