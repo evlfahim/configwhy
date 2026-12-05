@@ -40,4 +40,4 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 - [x] 11. Make rollback disambiguate by id/source and warn/error on multiple matches
 - [x] 12. Scan before rollback/explain/web actions and re-sync after web rollback
 - [x] 13. Parse mise.toml top-level keys and warn on unparsed config
-- [ ] 14. Validate --root/--port and improve explain/check error messages
+- [x] 14. Validate --root/--port and improve explain/check error messages

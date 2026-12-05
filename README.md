@@ -44,9 +44,9 @@ configwhy check [--root <dir>] [--ci] [--format json]          # validate why/ow
 configwhy rollback <key> [--root <dir>] [--write] [--reason <text>]
 configwhy history <key> [--root <dir>]                         # show value history for an entry
 configwhy drift [--root <dir>]                                 # list drifted entries and whether they are explained
-configwhy explain <key> --reason <text> [--root <dir>]         # record a reason for the latest drift
+configwhy explain <key> --reason <text> [--root <dir>]         # record a reason for the latest drift (errors distinguish missing entry vs missing history)
 configwhy export [--format md|json] [--out <file>] [--root <dir>]
-configwhy web [--root <dir>] [--port <n>]                      # local web UI (default port 4173)
+configwhy web [--root <dir>] [--port <n>]                    # local web UI (default port 4173; --root must be an existing directory; --port must be 1-65535)
 ```
 
 ## Checks / CI

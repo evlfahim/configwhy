@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { join, resolve } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { scanDirectory, scanDirectoryDetailed } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
 import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift, AmbiguousMatchError } from '../core/sync.js';
@@ -22,6 +23,24 @@ function parseArgs(argv: string[]): { cmd: string; args: string[]; flags: Set<st
 }
 
 function storePath(root: string): string { return join(root, STORE_REL); }
+
+async function validateRoot(root: string): Promise<string | null> {
+  try {
+    const st = await stat(root);
+    if (!st.isDirectory()) return `--root "${root}" is not a directory`;
+    return null;
+  } catch {
+    return `--root "${root}" does not exist or is not accessible`;
+  }
+}
+
+function parsePort(raw: string | undefined): number | null {
+  if (raw === undefined) return 4173;
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  if (n < 1 || n > 65535) return null;
+  return n;
+}
 
 function printHelp(): void {
   console.log(`configwhy — local-first config why-sheet
@@ -52,6 +71,10 @@ async function cmdScan(root: string): Promise<void> {
 }
 
 async function cmdCheck(root: string, opts: { ci?: boolean; format?: string } = {}): Promise<number> {
+  if (opts.format && opts.format !== 'json' && opts.format !== 'text') {
+    console.error(`check: unknown format "${opts.format}" (use json|text)`);
+    return 1;
+  }
   const store = new JsonStore(storePath(root));
   const { entries: scanned, warnings } = await scanDirectoryDetailed({ root });
   const reg = await syncRegistry(store, scanned);
@@ -71,7 +94,8 @@ async function cmdCheck(root: string, opts: { ci?: boolean; format?: string } = 
     console.log(JSON.stringify(summary, null, 2));
   } else {
     for (const e of issues) {
-      console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'})`);
+      const hint = e.status === 'missing-why' ? 'add a why note' : e.status === 'missing-owner' ? 'set an owner' : 'run: configwhy explain <key> --reason <text>';
+      console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'}) — ${hint}`);
     }
     console.log(`check: ${reg.entries.length} entries, ${issues.length} issue(s)`);
   }
@@ -146,6 +170,15 @@ async function cmdExplain(root: string, key: string, reason: string): Promise<nu
   const store = new JsonStore(storePath(root));
   const scanned = await scanDirectory({ root });
   await syncRegistry(store, scanned);
+  const reg = await store.load();
+  const matches = reg.entries.filter(e => e.id === key || e.key === key);
+  if (matches.length === 0) { console.error(`explain: no entry found for "${key}" (run 'configwhy scan' first)`); return 1; }
+  if (matches.length > 1) {
+    console.error(`explain: ambiguous key "${key}" — ${matches.length} matches:`);
+    for (const m of matches) console.error(`  ${m.id}  (${m.source.file}:${m.source.line ?? '?'})`);
+    return 2;
+  }
+  if (!matches[0].history.length) { console.error(`explain: entry "${key}" exists but has no history (nothing to explain)`); return 1; }
   let e;
   try {
     e = await explainDrift(store, key, reason);
@@ -184,7 +217,11 @@ async function cmdExport(root: string, format: string, out?: string | null): Pro
 async function main(): Promise<void> {
   const { cmd, args, flags } = parseArgs(process.argv);
   const rootIdx = process.argv.indexOf('--root');
-  const rootDir = rootIdx >= 0 ? resolve(process.argv[rootIdx + 1]) : resolve('.');
+  const rootDir = rootIdx >= 0 ? resolve(process.argv[rootIdx + 1] ?? '') : resolve('.');
+  if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') {
+    const rootErr = await validateRoot(rootDir);
+    if (rootErr) { console.error(rootErr); process.exitCode = 1; return; }
+  }
   switch (cmd) {
     case 'scan': await cmdScan(rootDir); break;
     case 'check': {
@@ -226,7 +263,9 @@ async function main(): Promise<void> {
     }
     case 'web': {
       const portIdx = process.argv.indexOf('--port');
-      const port = portIdx >= 0 ? Number(process.argv[portIdx + 1]) : 4173;
+      const portRaw = portIdx >= 0 ? process.argv[portIdx + 1] : undefined;
+      const port = parsePort(portRaw);
+      if (port === null) { console.error(`web: invalid --port "${portRaw}" (expected 1-65535)`); process.exitCode = 1; break; }
       const { port: actual } = await startWebServer({ root: rootDir, port });
       console.log(`ConfigWhy web UI running at http://127.0.0.1:${actual}`);
       console.log(`Root: ${rootDir}`);

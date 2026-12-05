@@ -114,7 +114,12 @@ export function createWebServer(opts: WebServerOptions) {
           if (err instanceof AmbiguousMatchError) return sendJson(res, 409, { error: 'ambiguous key', matches: err.matches.map(m => ({ id: m.id, file: m.source.file, line: m.source.line })) });
           throw err;
         }
-        if (!e) return sendJson(res, 404, { error: 'no entry or no history' });
+        if (!e) {
+          const reg = await store.load();
+          const matches = reg.entries.filter(x => x.id === key || x.key === key);
+          const msg = matches.length === 0 ? `no entry found for "${key}"` : `entry "${key}" exists but has no history`;
+          return sendJson(res, 404, { error: msg });
+        }
         return sendJson(res, 200, e);
       }
 
@@ -133,6 +138,9 @@ export function createWebServer(opts: WebServerOptions) {
 
 export function startWebServer(opts: WebServerOptions): Promise<{ port: number; close: () => Promise<void> }> {
   const port = opts.port ?? 0;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    return Promise.reject(new Error(`invalid port "${opts.port}" (expected 1-65535)`));
+  }
   const host = opts.host ?? '127.0.0.1';
   const server = createWebServer(opts);
   return new Promise((resolvePromise, reject) => {
