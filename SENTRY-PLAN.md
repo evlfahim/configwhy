@@ -34,6 +34,6 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 - [x] 5. Build the CLI: configwhy scan, configwhy check (drift/missing why), configwhy rollback <key>
 - [x] 6. Build the local web UI: dashboard listing entries with search, filters, and rollback button
 - [x] 7. Add rollback: record previous values in history and restore on one click
-- [ ] 8. Add drift detection: diff current values vs recorded and flag unexplained changes
+- [x] 8. Add drift detection: diff current values vs recorded and flag unexplained changes
 - [ ] 9. Add export command (Markdown/JSON) and wire it into CI-friendly check mode
 - [ ] 10. Write README with how to run locally, how to run checks, and how to turn it into a VS Code plugin
