@@ -4,6 +4,7 @@ import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
 import { syncRegistry, rollbackEntry, rewriteSourceValue } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
+import { startWebServer } from '../web/server.js';
 
 const STORE_REL = '.configwhy/registry.json';
 
@@ -30,6 +31,7 @@ Usage:
   configwhy check [--root <dir>]    Validate why/owner/drift; exit 1 if issues
   configwhy rollback <key> [--root <dir>] [--write]  Restore previous value
   configwhy export [--format md|json] [--root <dir>]  Print the why-sheet
+  configwhy web [--root <dir>] [--port <n>]  Start the local web UI
   configwhy help
 `);
 }
@@ -92,6 +94,15 @@ async function main(): Promise<void> {
       const fmtIdx = process.argv.indexOf('--format');
       const fmt = fmtIdx >= 0 ? process.argv[fmtIdx + 1] : 'md';
       await cmdExport(rootDir, fmt);
+      break;
+    }
+    case 'web': {
+      const portIdx = process.argv.indexOf('--port');
+      const port = portIdx >= 0 ? Number(process.argv[portIdx + 1]) : 4173;
+      const { port: actual } = await startWebServer({ root: rootDir, port });
+      console.log(`ConfigWhy web UI running at http://127.0.0.1:${actual}`);
+      console.log(`Root: ${rootDir}`);
+      await new Promise(() => {});
       break;
     }
     case 'help': case '--help': case '-h': printHelp(); break;
