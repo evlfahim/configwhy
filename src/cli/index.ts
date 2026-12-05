@@ -33,7 +33,8 @@ Usage:
   configwhy history <key> [--root <dir>]  Show value history for an entry
   configwhy drift [--root <dir>]  List drifted entries and whether they are explained
   configwhy explain <key> --reason <text> [--root <dir>]  Record a reason for the latest drift
-  configwhy export [--format md|json] [--root <dir>]  Print the why-sheet
+  configwhy export [--format md|json] [--out <file>] [--root <dir>]  Print or write the why-sheet
+  configwhy check --ci [--format json] [--root <dir>]  CI-friendly JSON summary; exit 1 on issues
   configwhy web [--root <dir>] [--port <n>]  Start the local web UI
   configwhy help
 `);
@@ -49,17 +50,29 @@ async function cmdScan(root: string): Promise<void> {
   }
 }
 
-async function cmdCheck(root: string): Promise<number> {
+async function cmdCheck(root: string, opts: { ci?: boolean; format?: string } = {}): Promise<number> {
   const store = new JsonStore(storePath(root));
   const scanned = await scanDirectory({ root });
   const reg = await syncRegistry(store, scanned);
   const drift = await driftReport(store);
   const explained = new Set(drift.filter(d => d.explained).map(d => d.entry.id));
   const issues = reg.entries.filter(e => e.status !== 'ok' && !(e.status === 'drifted' && explained.has(e.id)));
-  for (const e of issues) {
-    console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'})`);
+  const summary = {
+    total: reg.entries.length,
+    ok: reg.entries.filter(e => e.status === 'ok').length,
+    drifted: reg.entries.filter(e => e.status === 'drifted').length,
+    missingWhy: reg.entries.filter(e => e.status === 'missing-why').length,
+    missingOwner: reg.entries.filter(e => e.status === 'missing-owner').length,
+    issues: issues.map(e => ({ key: e.key, status: e.status, file: e.source.file, line: e.source.line })),
+  };
+  if (opts.ci || opts.format === 'json') {
+    console.log(JSON.stringify(summary, null, 2));
+  } else {
+    for (const e of issues) {
+      console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'})`);
+    }
+    console.log(`check: ${reg.entries.length} entries, ${issues.length} issue(s)`);
   }
-  console.log(`check: ${reg.entries.length} entries, ${issues.length} issue(s)`);
   return issues.length ? 1 : 0;
 }
 
@@ -108,11 +121,23 @@ async function cmdExplain(root: string, key: string, reason: string): Promise<nu
   return 0;
 }
 
-async function cmdExport(root: string, format: string): Promise<void> {
+async function cmdExport(root: string, format: string, out?: string | null): Promise<number> {
+  if (format !== 'md' && format !== 'json') {
+    console.error(`export: unknown format "${format}" (use md|json)`);
+    return 1;
+  }
   const store = new JsonStore(storePath(root));
-  const reg = await store.load();
-  if (format === 'json') process.stdout.write(renderJson(reg.entries));
-  else process.stdout.write(renderMarkdown(reg.entries));
+  const scanned = await scanDirectory({ root });
+  const reg = await syncRegistry(store, scanned);
+  const body = format === 'json' ? renderJson(reg.entries) : renderMarkdown(reg.entries);
+  if (out) {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(out, body, 'utf8');
+    console.log(`exported ${reg.entries.length} entries to ${out} (${format})`);
+  } else {
+    process.stdout.write(body);
+  }
+  return 0;
 }
 
 async function main(): Promise<void> {
@@ -121,7 +146,12 @@ async function main(): Promise<void> {
   const rootDir = rootIdx >= 0 ? resolve(process.argv[rootIdx + 1]) : resolve('.');
   switch (cmd) {
     case 'scan': await cmdScan(rootDir); break;
-    case 'check': process.exitCode = await cmdCheck(rootDir); break;
+    case 'check': {
+      const fmtIdx = process.argv.indexOf('--format');
+      const fmt = fmtIdx >= 0 ? process.argv[fmtIdx + 1] : undefined;
+      process.exitCode = await cmdCheck(rootDir, { ci: flags.has('ci'), format: fmt });
+      break;
+    }
     case 'rollback': {
       const key = args[0];
       if (!key) { console.error('rollback: key required'); process.exitCode = 1; break; }
@@ -148,7 +178,9 @@ async function main(): Promise<void> {
     case 'export': {
       const fmtIdx = process.argv.indexOf('--format');
       const fmt = fmtIdx >= 0 ? process.argv[fmtIdx + 1] : 'md';
-      await cmdExport(rootDir, fmt);
+      const outIdx = process.argv.indexOf('--out');
+      const out = outIdx >= 0 ? process.argv[outIdx + 1] : null;
+      process.exitCode = await cmdExport(rootDir, fmt, out);
       break;
     }
     case 'web': {

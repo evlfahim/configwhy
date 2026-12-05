@@ -19,9 +19,14 @@ Layout: `src/core` (framework-agnostic logic), `src/cli` (CLI wrapper), `src/web
 configwhy scan [--root <dir>]                 # scan .env/mise/tool configs into the registry
 configwhy check [--root <dir>]                # validate why/owner/drift; exit 1 on issues
 configwhy rollback <key> [--root <dir>] [--write]
-configwhy export [--format md|json] [--root <dir>]
+configwhy export [--format md|json] [--out <file>] [--root <dir>]
+configwhy check --ci [--format json] [--root <dir>]   # CI-friendly JSON summary; exit 1 on issues
 configwhy web [--root <dir>] [--port <n>]     # start the local web UI (default port 4173)
 ```
+
+## CI
+
+`configwhy check --ci` prints a JSON summary (totals, per-issue list) and exits 1 when any entry is missing why/owner or has unexplained drift — drop it into CI. `configwhy export --format json --out sheet.json` writes a machine-readable why-sheet for PR review.
 
 ## Web UI
 
