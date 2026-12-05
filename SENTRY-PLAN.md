@@ -37,3 +37,7 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 - [x] 8. Add drift detection: diff current values vs recorded and flag unexplained changes
 - [x] 9. Add export command (Markdown/JSON) and wire it into CI-friendly check mode
 - [x] 10. Write README with how to run locally, how to run checks, and how to turn it into a VS Code plugin
+- [ ] 11. Make rollback disambiguate by id/source and warn/error on multiple matches
+- [ ] 12. Scan before rollback/explain/web actions and re-sync after web rollback
+- [ ] 13. Parse mise.toml top-level keys and warn on unparsed config
+- [ ] 14. Validate --root/--port and improve explain/check error messages
