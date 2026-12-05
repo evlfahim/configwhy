@@ -1,1 +1,2 @@
 - 2026-12-05 07:00 Step 1 done: Set up npm project with TypeScript (NodeNext ESM), vitest, and src/ layout (core, cli, web). Build, tests (2 passing) and CLI smoke run verified; committed.
+- 2026-12-05 07:01 Step 2 done: Step 2 done: defined ConfigEntry schema (id, key, value, why, owner, links, source{file,line,type}, status, history, updatedAt) with validation, plus JsonStore (atomic load/save, upsert/get/remove) in src/core. 10 tests passing, build clean, committed.
