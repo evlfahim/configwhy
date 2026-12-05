@@ -2,7 +2,7 @@ import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 
 export interface WebServerOptions {
@@ -71,6 +71,22 @@ export function createWebServer(opts: WebServerOptions) {
         if (!result) return sendJson(res, 404, { error: 'no entry or no history' });
         try { await rewriteSourceValue(root, result.entry, result.entry.value); } catch { /* keep registry result */ }
         return sendJson(res, 200, result);
+      }
+
+      if (req.method === 'GET' && path === '/api/drift') {
+        const store = new JsonStore(join(root, STORE_REL));
+        const items = await driftReport(store);
+        return sendJson(res, 200, { items });
+      }
+
+      if (req.method === 'POST' && path === '/api/explain') {
+        const key = url.searchParams.get('key');
+        const reason = url.searchParams.get('reason');
+        if (!key || !reason) return sendJson(res, 400, { error: 'key and reason required' });
+        const store = new JsonStore(join(root, STORE_REL));
+        const e = await explainDrift(store, key, reason);
+        if (!e) return sendJson(res, 404, { error: 'no entry or no history' });
+        return sendJson(res, 200, e);
       }
 
       if (req.method === 'POST' && path === '/api/scan') {
@@ -214,11 +230,12 @@ function render() {
     const links = (e.links||[]).map(l => '<a href="'+esc(l.url)+'" target="_blank">'+esc(l.label)+'</a>').join(' ');
     const canRollback = e.history && e.history.length > 0;
     const hist = (e.history||[]).map(h => '<div class="hist-item"><code>'+esc(h.value)+'</code> <span class="muted">'+esc(h.recordedAt)+'</span>'+(h.reason?' <span class="muted">['+esc(h.reason)+']</span>':'')+'</div>').join('');
-    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.key)+'" '+(canRollback?'':'disabled')+'>Rollback</button> <button class="rollback" data-hist="'+esc(e.key)+'">History</button></td></tr><tr class="hist-row" data-hist-row="'+esc(e.key)+'" style="display:none"><td colspan="7"><div class="hist-list">'+(hist||'<span class="muted">No history</span>')+'</div></td></tr>';
+    return '<tr><td><code>'+esc(e.key)+'</code></td><td><code>'+esc(e.value)+'</code></td><td>'+esc(e.owner||'—')+'</td><td>'+esc(e.why||'—')+(links?'<div>'+links+'</div>':'')+'</td><td class="muted">'+esc(src)+'</td><td><span class="badge '+esc(e.status)+'">'+esc(e.status)+'</span></td><td><button class="rollback" data-key="'+esc(e.key)+'" '+(canRollback?'':'disabled')+'>Rollback</button> <button class="rollback" data-hist="'+esc(e.key)+'">History</button>'+(e.status==='drifted'?' <button class="rollback" data-explain="'+esc(e.key)+'">Explain</button>':'')+'</td></tr><tr class="hist-row" data-hist-row="'+esc(e.key)+'" style="display:none"><td colspan="7"><div class="hist-list">'+(hist||'<span class="muted">No history</span>')+'</div></td></tr>';
   }).join('');
   document.getElementById('empty').style.display = list.length ? 'none' : 'block';
   rows.querySelectorAll('button.rollback[data-key]').forEach(b => b.addEventListener('click', () => doRollback(b.dataset.key, b)));
   rows.querySelectorAll('button.rollback[data-hist]').forEach(b => b.addEventListener('click', () => toggleHistory(b.dataset.hist, b)));
+  rows.querySelectorAll('button.rollback[data-explain]').forEach(b => b.addEventListener('click', () => doExplain(b.dataset.explain, b)));
 }
 async function toggleHistory(key, btn) {
   const row = document.querySelector('tr[data-hist-row="'+CSS.escape(key)+'"]');
@@ -236,6 +253,16 @@ async function toggleHistory(key, btn) {
       }
     } catch {}
   }
+}
+async function doExplain(key, btn) {
+  const reason = prompt('Reason for this drift:');
+  if (!reason) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/explain?key=' + encodeURIComponent(key) + '&reason=' + encodeURIComponent(reason), { method: 'POST' });
+    if (!r.ok) { const j = await r.json().catch(()=>({})); alert('Explain failed: ' + (j.error || r.status)); }
+    await load();
+  } catch (e) { alert('Explain failed: ' + e); btn.disabled = false; }
 }
 async function doRollback(key, btn) {
   btn.disabled = true; btn.textContent = '…';

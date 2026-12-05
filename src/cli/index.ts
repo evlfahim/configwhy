@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path';
 import { scanDirectory } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
-import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor } from '../core/sync.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
 import { startWebServer } from '../web/server.js';
 
@@ -31,6 +31,8 @@ Usage:
   configwhy check [--root <dir>]    Validate why/owner/drift; exit 1 if issues
   configwhy rollback <key> [--root <dir>] [--write] [--reason <text>]  Restore previous value
   configwhy history <key> [--root <dir>]  Show value history for an entry
+  configwhy drift [--root <dir>]  List drifted entries and whether they are explained
+  configwhy explain <key> --reason <text> [--root <dir>]  Record a reason for the latest drift
   configwhy export [--format md|json] [--root <dir>]  Print the why-sheet
   configwhy web [--root <dir>] [--port <n>]  Start the local web UI
   configwhy help
@@ -51,7 +53,9 @@ async function cmdCheck(root: string): Promise<number> {
   const store = new JsonStore(storePath(root));
   const scanned = await scanDirectory({ root });
   const reg = await syncRegistry(store, scanned);
-  const issues = reg.entries.filter(e => e.status !== 'ok');
+  const drift = await driftReport(store);
+  const explained = new Set(drift.filter(d => d.explained).map(d => d.entry.id));
+  const issues = reg.entries.filter(e => e.status !== 'ok' && !(e.status === 'drifted' && explained.has(e.id)));
   for (const e of issues) {
     console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'})`);
   }
@@ -83,6 +87,27 @@ async function cmdHistory(root: string, key: string): Promise<number> {
   return 0;
 }
 
+async function cmdDrift(root: string): Promise<number> {
+  const store = new JsonStore(storePath(root));
+  const items = await driftReport(store);
+  if (!items.length) { console.log('No drift.'); return 0; }
+  for (const it of items) {
+    const e = it.entry;
+    console.log(`${e.key} (${e.source.file}): ${it.explained ? 'explained' : 'UNEXPLAINED'} — latest change ${it.latestChange?.recordedAt ?? '?'}${it.latestChange?.reason ? ` [${it.latestChange.reason}]` : ''}`);
+  }
+  const unexplained = items.filter(i => !i.explained).length;
+  console.log(`drift: ${items.length} drifted, ${unexplained} unexplained`);
+  return unexplained ? 1 : 0;
+}
+
+async function cmdExplain(root: string, key: string, reason: string): Promise<number> {
+  const store = new JsonStore(storePath(root));
+  const e = await explainDrift(store, key, reason);
+  if (!e) { console.error(`explain: no entry or no history for "${key}"`); return 1; }
+  console.log(`explained drift for ${e.key}: ${reason}`);
+  return 0;
+}
+
 async function cmdExport(root: string, format: string): Promise<void> {
   const store = new JsonStore(storePath(root));
   const reg = await store.load();
@@ -109,6 +134,15 @@ async function main(): Promise<void> {
       const key = args[0];
       if (!key) { console.error('history: key required'); process.exitCode = 1; break; }
       process.exitCode = await cmdHistory(rootDir, key);
+      break;
+    }
+    case 'drift': process.exitCode = await cmdDrift(rootDir); break;
+    case 'explain': {
+      const key = args[0];
+      const rIdx = process.argv.indexOf('--reason');
+      const reason = rIdx >= 0 ? process.argv[rIdx + 1] : null;
+      if (!key || !reason) { console.error('explain: key and --reason required'); process.exitCode = 1; break; }
+      process.exitCode = await cmdExplain(rootDir, key, reason);
       break;
     }
     case 'export': {

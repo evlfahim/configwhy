@@ -118,3 +118,38 @@ export async function historyFor(store: JsonStore, key: string): Promise<{ entry
   if (!e) return null;
   return { entry: e, history: [...e.history] };
 }
+
+// Drift report: entries whose value changed since last sync (status drifted)
+// and whether the change has a recorded reason.
+export interface DriftItem {
+  entry: ConfigEntry;
+  latestChange: import('./schema.js').HistoryRecord | null;
+  explained: boolean;
+}
+
+export async function driftReport(store: JsonStore): Promise<DriftItem[]> {
+  const reg = await store.load();
+  const out: DriftItem[] = [];
+  for (const e of reg.entries) {
+    if (e.status !== 'drifted') continue;
+    const latest = e.history.length ? e.history[e.history.length - 1] : null;
+    out.push({ entry: e, latestChange: latest, explained: !!(latest && latest.reason) });
+  }
+  return out;
+}
+
+// Record a reason for the latest drift on an entry; marks it explained.
+export async function explainDrift(store: JsonStore, key: string, reason: string, opts: SyncOptions = {}): Promise<ConfigEntry | null> {
+  const now = opts.now ?? new Date().toISOString();
+  const reg = await store.load();
+  const idx = reg.entries.findIndex(e => e.key === key || e.id === key);
+  if (idx < 0) return null;
+  const e = reg.entries[idx];
+  if (!e.history.length) return null;
+  const history = [...e.history];
+  history[history.length - 1] = { ...history[history.length - 1], reason };
+  const updated: ConfigEntry = { ...e, history, updatedAt: now, status: 'drifted' };
+  reg.entries[idx] = updated;
+  await store.save(reg);
+  return updated;
+}
