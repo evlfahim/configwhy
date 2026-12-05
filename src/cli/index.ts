@@ -1,5 +1,102 @@
 #!/usr/bin/env node
-import { createCore } from '../core/index.js';
+import { join, resolve } from 'node:path';
+import { scanDirectory } from '../core/scanner.js';
+import { JsonStore } from '../core/store.js';
+import { syncRegistry, rollbackEntry, rewriteSourceValue } from '../core/sync.js';
+import { renderMarkdown, renderJson } from '../core/sheet.js';
 
-const core = createCore();
-console.log(`configwhy ${core.version}`);
+const STORE_REL = '.configwhy/registry.json';
+
+function parseArgs(argv: string[]): { cmd: string; args: string[]; flags: Set<string> } {
+  const args = argv.slice(2);
+  const cmd = args[0] ?? 'help';
+  const rest = args.slice(1);
+  const flags = new Set<string>();
+  const positional: string[] = [];
+  for (const a of rest) {
+    if (a.startsWith('--')) flags.add(a.slice(2));
+    else positional.push(a);
+  }
+  return { cmd, args: positional, flags };
+}
+
+function storePath(root: string): string { return join(root, STORE_REL); }
+
+function printHelp(): void {
+  console.log(`configwhy — local-first config why-sheet
+
+Usage:
+  configwhy scan [--root <dir>]     Scan .env/mise/tool configs into the registry
+  configwhy check [--root <dir>]    Validate why/owner/drift; exit 1 if issues
+  configwhy rollback <key> [--root <dir>] [--write]  Restore previous value
+  configwhy export [--format md|json] [--root <dir>]  Print the why-sheet
+  configwhy help
+`);
+}
+
+async function cmdScan(root: string): Promise<void> {
+  const store = new JsonStore(storePath(root));
+  const scanned = await scanDirectory({ root });
+  const reg = await syncRegistry(store, scanned);
+  console.log(`Scanned ${scanned.length} entries (${reg.entries.length} in registry).`);
+  for (const e of reg.entries) {
+    console.log(`  ${e.status === 'ok' ? '✓' : '✗'} ${e.key} (${e.source.file}) = ${e.value} [${e.status}]`);
+  }
+}
+
+async function cmdCheck(root: string): Promise<number> {
+  const store = new JsonStore(storePath(root));
+  const scanned = await scanDirectory({ root });
+  const reg = await syncRegistry(store, scanned);
+  const issues = reg.entries.filter(e => e.status !== 'ok');
+  for (const e of issues) {
+    console.error(`${e.status.toUpperCase()}: ${e.key} (${e.source.file}:${e.source.line ?? '?'})`);
+  }
+  console.log(`check: ${reg.entries.length} entries, ${issues.length} issue(s)`);
+  return issues.length ? 1 : 0;
+}
+
+async function cmdRollback(root: string, key: string, write: boolean): Promise<number> {
+  const store = new JsonStore(storePath(root));
+  const result = await rollbackEntry(store, key);
+  if (!result) {
+    console.error(`rollback: no entry or no history for "${key}"`);
+    return 1;
+  }
+  if (write) await rewriteSourceValue(root, result.entry, result.entry.value);
+  console.log(`rolled back ${result.entry.key}: ${result.previousCurrentValue} -> ${result.entry.value}`);
+  return 0;
+}
+
+async function cmdExport(root: string, format: string): Promise<void> {
+  const store = new JsonStore(storePath(root));
+  const reg = await store.load();
+  if (format === 'json') process.stdout.write(renderJson(reg.entries));
+  else process.stdout.write(renderMarkdown(reg.entries));
+}
+
+async function main(): Promise<void> {
+  const { cmd, args, flags } = parseArgs(process.argv);
+  const rootIdx = process.argv.indexOf('--root');
+  const rootDir = rootIdx >= 0 ? resolve(process.argv[rootIdx + 1]) : resolve('.');
+  switch (cmd) {
+    case 'scan': await cmdScan(rootDir); break;
+    case 'check': process.exitCode = await cmdCheck(rootDir); break;
+    case 'rollback': {
+      const key = args[0];
+      if (!key) { console.error('rollback: key required'); process.exitCode = 1; break; }
+      process.exitCode = await cmdRollback(rootDir, key, flags.has('write'));
+      break;
+    }
+    case 'export': {
+      const fmtIdx = process.argv.indexOf('--format');
+      const fmt = fmtIdx >= 0 ? process.argv[fmtIdx + 1] : 'md';
+      await cmdExport(rootDir, fmt);
+      break;
+    }
+    case 'help': case '--help': case '-h': printHelp(); break;
+    default: console.error(`unknown command: ${cmd}`); printHelp(); process.exitCode = 1;
+  }
+}
+
+main().catch(err => { console.error(err); process.exitCode = 1; });

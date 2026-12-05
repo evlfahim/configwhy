@@ -12,3 +12,4 @@ export function createCore(): ConfigWhyCore {
   return { version: CORE_VERSION };
 }
 export * from './sheet.js';
+export * from './sync.js';
