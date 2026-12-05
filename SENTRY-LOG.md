@@ -1,0 +1,1 @@
+- 2026-12-05 07:00 Step 1 done: Set up npm project with TypeScript (NodeNext ESM), vitest, and src/ layout (core, cli, web). Build, tests (2 passing) and CLI smoke run verified; committed.
