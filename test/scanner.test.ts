@@ -50,3 +50,14 @@ describe('scanDirectory', () => {
     expect(entries).toEqual([]);
   });
 });
+
+describe('mise.toml top-level keys and warnings', () => {
+  it('parses top-level keys and warns on unparsed sections', async () => {
+    const { scanDirectoryDetailed } = await import('../src/core/scanner.js');
+    await writeFile(join(dir, 'mise.toml'), 'node = "20"\n[tools]\npython = "3.12"\n[env]\nFOO = "bar"\n');
+    const { entries, warnings } = await scanDirectoryDetailed({ root: dir });
+    const keys = entries.map(e => e.key).sort();
+    expect(keys).toEqual(['node', 'python']);
+    expect(warnings.some(w => w.includes('[env]'))).toBe(true);
+  });
+});

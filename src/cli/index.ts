@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { join, resolve } from 'node:path';
-import { scanDirectory } from '../core/scanner.js';
+import { scanDirectory, scanDirectoryDetailed } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
 import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift, AmbiguousMatchError } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
@@ -42,8 +42,9 @@ Usage:
 
 async function cmdScan(root: string): Promise<void> {
   const store = new JsonStore(storePath(root));
-  const scanned = await scanDirectory({ root });
+  const { entries: scanned, warnings } = await scanDirectoryDetailed({ root });
   const reg = await syncRegistry(store, scanned);
+  for (const w of warnings) console.error(`warning: ${w}`);
   console.log(`Scanned ${scanned.length} entries (${reg.entries.length} in registry).`);
   for (const e of reg.entries) {
     console.log(`  ${e.status === 'ok' ? '✓' : '✗'} ${e.key} (${e.source.file}) = ${e.value} [${e.status}]`);
@@ -52,8 +53,9 @@ async function cmdScan(root: string): Promise<void> {
 
 async function cmdCheck(root: string, opts: { ci?: boolean; format?: string } = {}): Promise<number> {
   const store = new JsonStore(storePath(root));
-  const scanned = await scanDirectory({ root });
+  const { entries: scanned, warnings } = await scanDirectoryDetailed({ root });
   const reg = await syncRegistry(store, scanned);
+  for (const w of warnings) console.error(`warning: ${w}`);
   const drift = await driftReport(store);
   const explained = new Set(drift.filter(d => d.explained).map(d => d.entry.id));
   const issues = reg.entries.filter(e => e.status !== 'ok' && !(e.status === 'drifted' && explained.has(e.id)));

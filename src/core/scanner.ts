@@ -7,6 +7,11 @@ export interface ScanOptions {
   now?: string;
 }
 
+export interface ScanResult {
+  entries: ConfigEntry[];
+  warnings: string[];
+}
+
 function nowIso(now?: string): string {
   return now ?? new Date().toISOString();
 }
@@ -77,10 +82,11 @@ function makeEntry(key: string, value: string, file: string, line: number | null
   return { ...base, status: computeStatus(base) };
 }
 
-export async function scanDirectory(opts: ScanOptions): Promise<ConfigEntry[]> {
+export async function scanDirectoryDetailed(opts: ScanOptions): Promise<ScanResult> {
   const { root } = opts;
   const now = nowIso(opts.now);
   const entries: ConfigEntry[] = [];
+  const warnings: string[] = [];
 
   // .env files
   let files: string[] = [];
@@ -99,8 +105,10 @@ export async function scanDirectory(opts: ScanOptions): Promise<ConfigEntry[]> {
   try {
     const content = await readFile(misePath, 'utf8');
     for (const item of parseToml(content)) {
-      if (item.section === 'tools' || item.section === 'tool') {
+      if (item.section === 'tools' || item.section === 'tool' || item.section === '') {
         entries.push(makeEntry(item.key, item.value, 'mise.toml', item.line, 'mise', now));
+      } else {
+        warnings.push(`mise.toml: unparsed section [${item.section}] (key "${item.key}" at line ${item.line})`);
       }
     }
   } catch (err: any) { if (err.code !== 'ENOENT') throw err; }
@@ -122,7 +130,11 @@ export async function scanDirectory(opts: ScanOptions): Promise<ConfigEntry[]> {
     if (v) entries.push(makeEntry('node', v, '.nvmrc', 1, 'tool', now));
   } catch (err: any) { if (err.code !== 'ENOENT') throw err; }
 
-  return entries;
+  return { entries, warnings };
+}
+
+export async function scanDirectory(opts: ScanOptions): Promise<ConfigEntry[]> {
+  return (await scanDirectoryDetailed(opts)).entries;
 }
 
 export { parseEnvContent, parseToml, parseToolVersions };

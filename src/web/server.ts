@@ -1,6 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { scanDirectory } from '../core/scanner.js';
+import { scanDirectory, scanDirectoryDetailed } from '../core/scanner.js';
 import { JsonStore } from '../core/store.js';
 import { syncRegistry, rollbackEntry, rewriteSourceValue, historyFor, driftReport, explainDrift, AmbiguousMatchError } from '../core/sync.js';
 import { renderMarkdown, renderJson } from '../core/sheet.js';
@@ -30,6 +30,13 @@ async function loadRegistry(root: string) {
   return syncRegistry(store, scanned);
 }
 
+async function loadRegistryWithWarnings(root: string) {
+  const store = new JsonStore(join(root, STORE_REL));
+  const { entries, warnings } = await scanDirectoryDetailed({ root });
+  const reg = await syncRegistry(store, entries);
+  return { reg, warnings };
+}
+
 export function createWebServer(opts: WebServerOptions) {
   const { root } = opts;
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -42,8 +49,8 @@ export function createWebServer(opts: WebServerOptions) {
       }
 
       if (req.method === 'GET' && path === '/api/entries') {
-        const reg = await loadRegistry(root);
-        return sendJson(res, 200, reg);
+        const { reg, warnings } = await loadRegistryWithWarnings(root);
+        return sendJson(res, 200, { ...reg, warnings });
       }
 
       if (req.method === 'GET' && path === '/api/export') {
@@ -148,6 +155,8 @@ const HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ConfigWhy — Why-Sheet</title>
 <style>
+.warnings { background:#fff8e1; border:1px solid #f0d060; color:#6b5300; padding:8px 12px; border-radius:6px; margin-bottom:12px; font-size:13px; }
+
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
   body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0; background: #0f1115; color: #e6e8ee; }
@@ -190,6 +199,7 @@ const HTML = `<!doctype html>
   <a class="secondary" style="color:#cfd3dd;text-decoration:none;border:1px solid #2a2e3a;border-radius:8px;padding:8px 14px;font-size:13px" href="/api/export?format=md" target="_blank">Export MD</a>
 </header>
 <main>
+<div id="warnings" class="warnings" style="display:none"></div>
   <div class="summary" id="summary"></div>
   <div class="controls">
     <input type="search" id="q" placeholder="Search key, value, owner, why…">
@@ -210,6 +220,10 @@ async function load() {
   const r = await fetch('/api/entries');
   const reg = await r.json();
   entries = reg.entries || [];
+  const warn = document.getElementById('warnings');
+  const ws = reg.warnings || [];
+  if (ws.length) { warn.style.display='block'; warn.innerHTML = ws.map(w=>'<div>⚠ '+esc(w)+'</div>').join(''); }
+  else { warn.style.display='none'; warn.innerHTML=''; }
   buildFilters();
   render();
 }
