@@ -29,7 +29,7 @@ Core logic (registry, scan, history, rollback) lives in a framework-agnostic TS 
 ## Steps
 - [x] 1. Set up npm/pnpm project with TypeScript, vitest, and a src/ layout (core, cli, web)
 - [x] 2. Define the entry schema (id, key, value, why, owner, links, source, history) and a JSON/SQLite store
-- [ ] 3. Implement the scanner: parse .env files, mise.toml, and tool config files into registry entries
+- [x] 3. Implement the scanner: parse .env files, mise.toml, and tool config files into registry entries
 - [ ] 4. Implement the why-sheet generator: render entries as Markdown/JSON with owner/link/why
 - [ ] 5. Build the CLI: configwhy scan, configwhy check (drift/missing why), configwhy rollback <key>
 - [ ] 6. Build the local web UI: dashboard listing entries with search, filters, and rollback button
